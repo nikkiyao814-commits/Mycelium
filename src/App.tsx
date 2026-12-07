@@ -953,7 +953,7 @@ export default function App() {
       // the sentence stays on this device (specimen card + share image only);
       // it is stripped before the creature is persisted or linked.
       text,
-      // Halloween spell: a costume word in the whisper dresses the spore
+      // seasonal spell (Halloween / Christmas): a costume word in the whisper dresses the spore
       costume: spellCostume(text) ?? undefined,
     };
     // Fix the specimen number now, while the sentence is still here to hash.

@@ -1,5 +1,5 @@
 /**
- * CostumeSheet — preview of the Halloween costumes (`?costumes`).
+ * CostumeSheet — preview of the season's costumes (`?costumes`, add `&season=christmas`).
  * Grid: 6 families × (plain + 4 costumes), drawn with the field's own
  * datamosh renderer. `?costumes=field` shows a field-like scatter where
  * only a couple of spores wear one, the easter-egg density.
@@ -7,13 +7,14 @@
 import { useEffect, useRef } from 'react';
 import { buildMosaic } from '../core/mosaic';
 import { drawMoshCreature, drawDitherField } from '../core/fieldRender';
-import { COSTUMES, COSTUME_HEADROOM, drawCostume, type Costume } from '../core/halloween';
+import { seasonCostumes, COSTUME_HEADROOM, drawCostume, type Costume } from '../core/halloween';
 import type { CharId } from '../data/characters';
 
 const FAMILY_HUE: Record<number, number> = { 0: 24, 1: 205, 2: 32, 3: 268, 4: 158, 5: 222 };
 const FAMILY_NAME = ['tender', 'calm', 'curious', 'dreamy', 'companion', 'lonely'];
 const LABEL: Record<Costume | 'plain', string> = {
   plain: 'plain', pumpkin: 'pumpkin helmet', witch: 'witch hat', ghost: 'ghost sheet', mummy: 'mummy', zombie: 'zombie',
+  santa: 'santa hat', reindeer: 'reindeer', elf: 'elf hat', snowman: 'snowman', lights: 'fairy lights',
 };
 
 function spec(id: string, charId: number, k: number) {
@@ -28,7 +29,7 @@ function Sheet() {
   useEffect(() => {
     const cv = ref.current; if (!cv) return;
     const cell = 9, tile = 200, tileH = 250, head = COSTUME_HEADROOM * cell;
-    const cols = ['plain', ...COSTUMES] as const;
+    const cols = ['plain', ...seasonCostumes()] as const;
     cv.width = 150 + cols.length * tile; cv.height = 60 + 6 * tileH;
     const g = cv.getContext('2d')!;
     g.fillStyle = '#F1F0EB'; g.fillRect(0, 0, cv.width, cv.height);

@@ -8,18 +8,27 @@
  * (callers leave `COSTUME_HEADROOM` rows of space above the sprite).
  */
 import type { MosaicSpec } from './mosaic';
+import { head, isEye, hash, type G } from './costumeUtil';
+import { XMAS_COSTUMES, XMAS_SPELLS, inChristmasWindow, drawXmasCostume, drawGift, type XmasCostume } from './christmas';
 
-export type Costume = 'pumpkin' | 'witch' | 'ghost' | 'mummy' | 'zombie';
-export const COSTUMES: Costume[] = ['pumpkin', 'witch', 'ghost', 'mummy', 'zombie'];
+export type HalloweenCostume = 'pumpkin' | 'witch' | 'ghost' | 'mummy' | 'zombie';
+export type Costume = HalloweenCostume | XmasCostume;
+export const HALLOWEEN_COSTUMES: HalloweenCostume[] = ['pumpkin', 'witch', 'ghost', 'mummy', 'zombie'];
+const ALL_COSTUMES = new Set<string>([...HALLOWEEN_COSTUMES, ...XMAS_COSTUMES]);
+export const isCostume = (k: unknown): k is Costume => typeof k === 'string' && ALL_COSTUMES.has(k);
+/** the costumes of whichever season is on (empty off-season) */
+export function seasonCostumes(): Costume[] {
+  const s = season();
+  return s === 'halloween' ? HALLOWEEN_COSTUMES : s === 'christmas' ? XMAS_COSTUMES : [];
+}
 
 /** rows a costume may reach above the spore's own grid (witch hat tip). */
 export const COSTUME_HEADROOM = 9;
 
-type G = CanvasRenderingContext2D;
-
 // ---- when the easter egg is on ------------------------------------------
 // Half a month either side of Halloween: Oct 16 – Nov 15 (visitor's local
-// time), every year. Forced with ?season=halloween / ?season=off (testing).
+// time), every year; Christmas Dec 6 – Jan 6 (christmas.ts). Forced with
+// ?season=halloween / ?season=christmas / ?season=off (testing).
 export const HALLOWEEN_SPAN_DAYS = 15;
 /** Pure date rule (no URL overrides) — exported for tests. */
 export function inHalloweenWindow(now: Date): boolean {
@@ -27,36 +36,37 @@ export function inHalloweenWindow(now: Date): boolean {
   const eve = new Date(now.getFullYear(), 9, 31);
   return Math.abs(Math.round((today.getTime() - eve.getTime()) / 86_400_000)) <= HALLOWEEN_SPAN_DAYS;
 }
-let activeMemo: boolean | null = null;
-/** Is the easter egg on for this page load? (memoised; URL overrides win) */
-export function halloweenActive(): boolean {
-  if (activeMemo != null) return activeMemo;
+export type Season = 'halloween' | 'christmas' | null;
+let seasonMemo: Season | undefined;
+/** Which seasonal egg is on for this page load (memoised; URL overrides win). */
+export function season(): Season {
+  if (seasonMemo !== undefined) return seasonMemo;
   const q = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('season') : null;
-  activeMemo = q === 'halloween' ? true : q === 'off' ? false : inHalloweenWindow(new Date());
-  return activeMemo;
+  const now = new Date();
+  seasonMemo = q === 'halloween' || q === 'christmas' ? q : q === 'off' ? null
+    : inHalloweenWindow(now) ? 'halloween' : inChristmasWindow(now) ? 'christmas' : null;
+  return seasonMemo;
 }
+export const halloweenActive = (): boolean => season() === 'halloween';
+export const christmasActive = (): boolean => season() === 'christmas';
 
 // ---- B · spells: a costume word in the whisper guarantees a costume -----
-const SPELLS: Array<[Costume, RegExp]> = [
+const SPELLS: Array<[HalloweenCostume, RegExp]> = [
   ['pumpkin', /pumpkin|jack[- ]?o[- ]?lantern|halloween|trick or treat|南瓜|万圣/i],
   ['ghost', /ghost|\bboo+\b|spook|haunt|鬼|幽灵|幽靈/i],
   ['witch', /witch|wizard|spell|cauldron|巫|魔女|女巫/i],
   ['mummy', /mumm(y|ies)|pharaoh|bandage|木乃伊|法老/i],
   ['zombie', /zombie|undead|brains?\b|walking dead|僵尸|丧尸|殭屍|喪屍/i],
 ];
-/** The costume a whispered sentence asks for (only while the egg is on). */
+/** The costume a whispered sentence asks for (only while an egg is on). */
 export function spellCostume(text: string | undefined | null): Costume | null {
-  if (!text || !halloweenActive()) return null;
-  for (const [c, re] of SPELLS) if (re.test(text)) return c;
+  if (!text) return null;
+  const s = season();
+  const spells: Array<[Costume, RegExp]> = s === 'halloween' ? SPELLS : s === 'christmas' ? XMAS_SPELLS : [];
+  for (const [c, re] of spells) if (re.test(text)) return c;
   return null;
 }
-
-function hash(id: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 16777619); }
-  return h >>> 0;
-}
-/** Rare by design: a spell, or roughly 1 in 10 spores, fixed per id. */
+/** Rare by design: a spell, or roughly 1 in 10 spores, fixed per id (either season). */
 export const COSTUME_RARITY = 10;
 // ?hwrate=N previews a denser field (1 in N) without touching real data
 const rarity = (() => {
@@ -64,10 +74,13 @@ const rarity = (() => {
   return n >= 1 ? Math.floor(n) : COSTUME_RARITY;
 })();
 export function costumeFor(c: { id: string; costume?: Costume | null }): Costume | null {
-  if (!halloweenActive()) return null;
-  if (c.costume) return c.costume;
-  const h = hash(c.id + ':hw');
-  return h % rarity === 0 ? COSTUMES[(h >>> 8) % COSTUMES.length] : null;
+  const s = season();
+  if (!s) return null;
+  const list: Costume[] = s === 'halloween' ? HALLOWEEN_COSTUMES : XMAS_COSTUMES;
+  // a costume from the other season (an old spell) is re-rolled, never shown out of season
+  if (c.costume && (list as string[]).includes(c.costume)) return c.costume;
+  const h = hash(c.id + (s === 'halloween' ? ':hw' : ':xm'));
+  return h % rarity === 0 ? list[(h >>> 8) % list.length] : null;
 }
 
 // ---- C · candy -------------------------------------------------------------
@@ -88,36 +101,17 @@ export function drawCandy(g: G, x: number, y: number, s: number, i: number, spin
   g.restore();
 }
 
-interface Head {
-  top: number;      // first row with any body cell
-  left: number;     // widest cap extent (cols) between top and the eye row
-  right: number;
-  mid: number;      // centre column (float)
+/** The treat a tapped, dressed spore tosses: a sweet in October, a present in December. */
+export function drawTreat(g: G, x: number, y: number, s: number, i: number, spin: number) {
+  if (season() === 'christmas') drawGift(g, x, y, s, i, spin); else drawCandy(g, x, y, s, i, spin);
 }
-
-function head(spec: MosaicSpec): Head {
-  let top = spec.rows, left = spec.cols, right = -1;
-  for (let r = 0; r < spec.rows; r++) {
-    for (let c = 0; c < spec.cols; c++) {
-      if (!spec.mask[r * spec.cols + c]) continue;
-      if (r < top) top = r;
-      if (r <= spec.eyes.row) { left = Math.min(left, c); right = Math.max(right, c); }
-    }
-  }
-  if (right < left) { left = spec.eyes.L0; right = spec.eyes.R0 + 1; }
-  left = Math.min(left, spec.eyes.L0 - 1);
-  right = Math.max(right, spec.eyes.R0 + 2);
-  return { top, left, right, mid: (left + right) / 2 };
-}
-
-const isEye = (spec: MosaicSpec, c: number, r: number) =>
-  r === spec.eyes.row && ((c >= spec.eyes.L0 && c <= spec.eyes.L0 + 1) || (c >= spec.eyes.R0 && c <= spec.eyes.R0 + 1));
 
 /**
  * Draw `kind` over the spore at (ox,oy) top-left with cell px `cell`.
  * Call after the body and eyes have been painted.
  */
 export function drawCostume(g: G, spec: MosaicSpec, ox: number, oy: number, cell: number, kind: Costume, t = 0) {
+  if ((XMAS_COSTUMES as string[]).includes(kind)) return drawXmasCostume(g, spec, ox, oy, cell, kind as XmasCostume, t);
   const h = head(spec);
   const px = (c: number, r: number, color: string, a = 1) => {
     g.globalAlpha = a;

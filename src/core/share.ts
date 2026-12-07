@@ -13,7 +13,7 @@
 import type { FieldCreature } from '../components/DitherField';
 import type { Morphology } from './emotion';
 import type { CharId } from '../data/characters';
-import type { Costume } from './halloween';
+import { isCostume, type Costume } from './halloween';
 
 // URL-safe base64 over UTF-8 bytes (handles Chinese names / sentences).
 function b64urlEncode(str: string): string {
@@ -68,7 +68,7 @@ export function decodeCreature(token: string): FieldCreature | null {
       rationale: p.r,
       bornAt: p.b,
       myc: typeof p.d === 'string' ? p.d : undefined,
-      costume: p.k === 'pumpkin' || p.k === 'witch' || p.k === 'ghost' || p.k === 'mummy' || p.k === 'zombie' ? p.k : undefined,
+      costume: isCostume(p.k) ? p.k : undefined,
     };
   } catch {
     return null;

@@ -19,7 +19,8 @@ import { drawDitherField, drawMoshCreature, agedSpec, growthStage, type Creature
 import type { MosaicSpec, MosaicPaletteSpec } from '../core/mosaic';
 import { compatibility, type CharId } from '../data/characters';
 import { nameFor } from '../core/names';
-import { costumeFor, drawCandy } from '../core/halloween';
+import { costumeFor, drawTreat, christmasActive } from '../core/halloween';
+import { drawSnow } from '../core/christmas';
 import { cueCandy } from '../core/audio';
 
 export interface FieldCreature extends CreatureSeed {
@@ -237,8 +238,8 @@ export function DitherField({ creatures, clustered, mineId, observable, observed
     // little rising tiles emitted while a creature is petted
     let petFx: Array<{ x: number; y: number; born: number; color: string; drift: number }> = [];
     let petEmitAt = 0;
-    // Halloween: tapping a costumed spore shakes it and it tosses a candy
-    // to the spore that has been left alone the longest (trick or treat)
+    // Halloween / Christmas: tapping a costumed spore shakes it and it tosses a candy (or a
+    // present) to the spore that has been left alone the longest (trick or treat)
     let candies: Array<{ sx: number; sy: number; toId: string; born: number; dur: number; i: number; perp: number }> = [];
     const shakeUntil = new Map<string, number>();
     const glowAt = new Map<string, number>();
@@ -613,6 +614,7 @@ export function DitherField({ creatures, clustered, mineId, observable, observed
       if (backdrop && backdrop.width > 0 && backdrop.height > 0) {
         ctx.globalAlpha = clusteredRef.current ? 1 : 0.5;
         ctx.drawImage(backdrop, 0, 0, W, H);
+        if (christmasActive()) drawSnow(ctx, W, H, now / 1000, document.body.classList.contains('kiosk-mode'));
         ctx.globalAlpha = 1;
       }
 
@@ -838,7 +840,7 @@ export function DitherField({ creatures, clustered, mineId, observable, observed
           ctx.globalAlpha = 0.25; ctx.fillStyle = '#ffd36a';
           ctx.fillRect(x - sz * 3, y - sz * 3, sz * 6, sz * 6);
           ctx.globalAlpha = 1;
-          drawCandy(ctx, x, y, sz, c.i, t * 9);
+          drawTreat(ctx, x, y, sz, c.i, t * 9);
           keep3.push(c);
         }
         candies = keep3;

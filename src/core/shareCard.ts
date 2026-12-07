@@ -9,7 +9,8 @@ import { scanRecord } from './scanRecord';
 import { nameFor } from './names';
 import { CHARACTERS } from '../data/characters';
 import type { FieldCreature } from '../components/DitherField';
-import { costumeFor, halloweenActive, drawCandy } from './halloween';
+import { costumeFor, halloweenActive, christmasActive, drawCandy } from './halloween';
+import { drawGift } from './christmas';
 
 const W = 1080, H = 1350, PAD = 84;
 const CREAM = '#F1F0EB', INK = '#101010', DIM = '#6b6a63', SOFT = '#9d9c93', ACCENT = '#5b4fd0';
@@ -66,6 +67,22 @@ export async function renderShareCard(c: FieldCreature): Promise<string> {
     }
     drawCandy(g, 46, 46, 6, 0, 0.5); drawCandy(g, W - 46, 46, 6, 1, -0.5);
     drawCandy(g, 46, H - 46, 6, 2, -0.4); drawCandy(g, W - 46, H - 46, 6, 3, 0.4);
+  } else if (christmasActive()) {
+    // Christmas frame: a candy-cane border of red and pine green with snow on it,
+    // presents in the corners
+    const s = 14;
+    for (let x = 0; x < W; x += s) {
+      const c = (x / s) % 3 === 0 ? '#2f8a5b' : (x / s) % 3 === 1 ? '#c8362e' : '#fbf8f0';
+      g.fillStyle = c; g.fillRect(x, 0, s, s); g.fillRect(x, H - s, s, s);
+    }
+    for (let y = 0; y < H; y += s) {
+      const c = (y / s) % 3 === 0 ? '#c8362e' : (y / s) % 3 === 1 ? '#fbf8f0' : '#2f8a5b';
+      g.fillStyle = c; g.fillRect(0, y, s, s); g.fillRect(W - s, y, s, s);
+    }
+    g.fillStyle = '#dfe7f2';
+    for (let i = 0; i < 60; i++) { const x = (i * 97) % W, y = 20 + (i * 53) % (H - 40); g.fillRect(x, y, 3, 3); }
+    drawGift(g, 48, 48, 6, 0, 0.3); drawGift(g, W - 48, 48, 6, 1, -0.3);
+    drawGift(g, 48, H - 48, 6, 2, -0.2); drawGift(g, W - 48, H - 48, 6, 3, 0.2);
   }
 
   const rec = scanRecord(c.id, c.bornAt ?? Date.now(), 1);

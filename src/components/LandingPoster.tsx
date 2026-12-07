@@ -10,7 +10,7 @@ import { motion } from 'framer-motion';
 import { landingContainer, riseItem, heroItem, EASE } from '../ui/motion';
 import { CountUp } from './CountUp';
 import { useMagnetic } from '../ui/useMagnetic';
-import { halloweenActive } from '../core/halloween';
+import { halloweenActive, christmasActive } from '../core/halloween';
 
 // Halloween: a 9×8 pixel pumpkin that sits after the title
 const PUMPKIN = [
@@ -29,6 +29,30 @@ function PixelPumpkin() {
     <svg className="landing-pumpkin" viewBox="0 0 9 8" role="img" aria-label="Halloween pumpkin" shapeRendering="crispEdges">
       {PUMPKIN.flatMap((row, y) => [...row].map((ch, x) => (
         PCOL[ch] === 'none' ? null : <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill={PCOL[ch]} />
+      )))}
+    </svg>
+  );
+}
+
+// Christmas: a 9×10 pixel tree with a star and a few lights
+const TREE = [
+  '....y....',
+  '....g....',
+  '...gRg...',
+  '..ggggg..',
+  '...gBg...',
+  '..gggggg.',
+  '.gRggggg.',
+  'gggggBggg',
+  '....t....',
+  '....t....',
+];
+const TCOL: Record<string, string> = { g: '#2f8a5b', y: '#f2c12e', R: '#e23b2e', B: '#3b7fd8', t: '#6b4320', '.': 'none' };
+function PixelTree() {
+  return (
+    <svg className="landing-pumpkin landing-tree" viewBox="0 0 9 10" role="img" aria-label="Christmas tree" shapeRendering="crispEdges">
+      {TREE.flatMap((row, y) => [...row].map((ch, x) => (
+        TCOL[ch] === 'none' ? null : <rect key={`${x}-${y}`} x={x} y={y} width={1} height={1} fill={TCOL[ch]} />
       )))}
     </svg>
   );
@@ -68,7 +92,7 @@ export function LandingPoster({ population, onEnter }: Props) {
       </motion.nav>
 
       <motion.div className="landing-hero" variants={heroItem}>
-        <h1>The Whisper<br />Network{halloweenActive() && <PixelPumpkin />}</h1>
+        <h1>The Whisper<br />Network{halloweenActive() && <PixelPumpkin />}{christmasActive() && <PixelTree />}</h1>
         <div className="landing-sub">an underground web of feeling</div>
         <div className="landing-desc">A DIGITAL ECOSYSTEM OF<br />COLLECTIVE IMAGINATION</div>
       </motion.div>
@@ -78,6 +102,9 @@ export function LandingPoster({ population, onEnter }: Props) {
         <div className="landing-date">whisper a sentence<br />→ grow a specimen</div>
         {halloweenActive() && (
           <div className="landing-date landing-hw">until mid-November, whisper a pumpkin,<br />a ghost, a witch,<br />a mummy or a zombie…</div>
+        )}
+        {christmasActive() && (
+          <div className="landing-date landing-xmas">until Epiphany, whisper santa,<br />a reindeer, an elf,<br />a snowman or christmas lights…</div>
         )}
       </motion.div>
 

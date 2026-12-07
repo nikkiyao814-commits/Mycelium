@@ -14,7 +14,7 @@
  *   cueConnect()         — bell-like tone when a tendril reaches target.
  *   cueInfect()          — low warm rumble when infection begins.
  */
-import { halloweenActive } from './halloween';
+import { halloweenActive, christmasActive } from './halloween';
 
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
@@ -38,7 +38,9 @@ const PENTATONIC_HZ = [
 // Halloween: the same walk over A minor pentatonic, a little lower and
 // darker, so the field sounds like a lantern-lit night instead of noon.
 const HALLOWEEN_HZ = [196.0, 220.0, 261.63, 293.66, 329.63, 392.0, 440.0, 523.25];
-const scale = () => (halloweenActive() ? HALLOWEEN_HZ : PENTATONIC_HZ);
+// Christmas: the same walk an octave up — small bells over the pad.
+const XMAS_HZ = PENTATONIC_HZ.map((f) => f * 2);
+const scale = () => (halloweenActive() ? HALLOWEEN_HZ : christmasActive() ? XMAS_HZ : PENTATONIC_HZ);
 let lastNoteIdx = 2; // start around E4, middle of the range
 
 export function ensureAudioContext(): AudioContext | null {
@@ -242,10 +244,17 @@ export function cueSpawn(): void {
   pluck(base * 1.5, 1.4, 0.04, 'triangle');
 }
 
-/** Halloween: a little two-note "trick-or-treat" toss (minor third down). */
+/** Halloween: a little two-note "trick-or-treat" toss (minor third down);
+ *  Christmas: a sleigh-bell shake — three quick high notes, major third up. */
 export function cueCandy(): void {
   ensureAudioContext();
   if (!ctx || muted) return;
+  if (christmasActive()) {
+    pluck(1046.5, 0.35, 0.05, 'triangle');
+    window.setTimeout(() => pluck(1318.5, 0.35, 0.05, 'triangle'), 110);
+    window.setTimeout(() => pluck(1568, 0.8, 0.06, 'sine'), 220);
+    return;
+  }
   pluck(784, 0.5, 0.07, 'triangle');
   window.setTimeout(() => pluck(659.25, 0.7, 0.06, 'triangle'), 140);
 }
