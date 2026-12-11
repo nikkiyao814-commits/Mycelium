@@ -361,10 +361,10 @@ def pdf(out):
         # C body: 393 × 139 → print in 2 landscape-oriented halves on portrait pages (rotated)
         body = next(p for p in ps if p['id'] == 'C')
         circ, hh = body['rect']
-        halves = 2 if circ + 2 * SEAM > A4[1] - 2 * M else 1
+        halves = 3 if circ + 2 * SEAM > A4[1] - 2 * M else 1       # three: the face sits whole on the middle page
         for k in range(halves):
             fig, ax = page()
-            ax.text(M, M, f'C · 身体 {k + 1}/{halves} — 两页沿「接缝线」拼成一整片(长 {circ:.0f} mm);拼好后再剪', fontsize=7.5, va='top')
+            ax.text(M, M, f'C · 身体 {k + 1}/{halves} — {halves} 页沿「接缝线」拼成一整片(长 {circ:.0f} mm,高 {hh});拼好后再剪', fontsize=7.5, va='top')
             # draw rotated: the long edge runs down the page
             seg0 = k * circ / halves; seg1 = (k + 1) * circ / halves
             x0, y0 = M + 20, M + 12
@@ -382,7 +382,7 @@ def pdf(out):
                 ax.text(x0 + SEAM + hh + 2, py, '正面中线', fontsize=6, color='#c0342e', va='center')
             for hx, hy, ew, eh in body['holes']:
                 al = cx_full + hx
-                if seg0 - 20 <= al <= seg1 + 20:
+                if seg0 <= al <= seg1:
                     px, py = to_page(al, hy)
                     ax.add_patch(Rectangle((px - eh / 2, py - ew / 2), eh, ew, fc='white', ec='#c0342e', lw=0.9))
                     ax.text(px, py, 'OLED', ha='center', va='center', fontsize=5.5, color='#c0342e', rotation=90)
@@ -391,8 +391,9 @@ def pdf(out):
                 px, py = to_page(cx_full, ny_)
                 ax.add_patch(Circle((px, py), nd / 2, fc='white', ec='#c0342e', lw=0.9))
                 ax.text(px + nd / 2 + 2, py, 'ToF 鼻扣', fontsize=5.5, color='#c0342e', va='center')
-            jy = y0 + L if k == 0 else y0
-            ax.plot([x0 - 4, x0 + W + 4], [jy, jy], color='#5b4fd0', lw=0.8, ls='--'); ax.text(x0 + W + 6, jy, '接缝线(与另一页对齐)', fontsize=6, color='#5b4fd0', va='center')
+            for jy, show in ((y0 + L, k < halves - 1), (y0, k > 0)):
+                if show:
+                    ax.plot([x0 - 4, x0 + W + 4], [jy, jy], color='#5b4fd0', lw=0.8, ls='--'); ax.text(x0 + W + 6, jy, '接缝线(与相邻页对齐)', fontsize=6, color='#5b4fd0', va='center')
             ax.text(x0 + W / 2, y0 + L / 2, 'C · 身体 ×1 · 丁香格子', ha='center', va='center', fontsize=9, weight='bold', rotation=90,
                     bbox=dict(boxstyle='round,pad=0.3', fc='white', ec='none', alpha=0.85))
             ax.text(x0 + W + 14, y0 + L / 2, f'高 {hh} + 缝份  ·  这一段长 {seg1 - seg0:.0f}', fontsize=6.5, rotation=90, va='center', color='#55524a')
