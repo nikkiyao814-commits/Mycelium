@@ -36,6 +36,20 @@ A4 = (210.0, 297.0)
 MARGIN = 10.0
 MAX_CHUNK = int((A4[0] - 2 * MARGIN - 2 * SEAM) // CELL)     # cells of a strip that fit on one page
 KIT_PALETTE = ['white', 'deep-green', 'serene', 'rouge-snow', 'lavender', 'purple']
+# ---- fabrics: the plush is cut from gingham (花格子布), not the kit's solid colours. Each kit colour
+# zone maps to one gingham; the zones keep the model's bands (cap / brim / body / base) but the look
+# is cottage checks. Edit here to recolour: dark = yarn colour, light = ground, check = square size mm.
+FABRICS = {
+    'moss':  {'zh': '苔绿格子', 'en': 'moss gingham',  'dark': '#4f7f5c', 'light': '#eef0e4', 'check': 5},
+    'sky':   {'zh': '天蓝格子', 'en': 'sky gingham',   'dark': '#6f9fd2', 'light': '#eef3f8', 'check': 5},
+    'lilac': {'zh': '丁香格子', 'en': 'lilac gingham', 'dark': '#9a86cf', 'light': '#f1eef7', 'check': 5},
+    'rose':  {'zh': '玫瑰格子', 'en': 'rose gingham',  'dark': '#d98fa6', 'light': '#faf0f2', 'check': 5},
+}
+KIT_TO_FABRIC = {'deep-green': 'moss', 'serene': 'sky', 'lavender': 'lilac', 'purple': 'lilac', 'rouge-snow': 'rose', 'white': 'rose'}
+for f in FABRICS.values():                                      # the tone a check reads as from a distance
+    d = [int(f['dark'][i:i + 2], 16) for i in (1, 3, 5)]; l = [int(f['light'][i:i + 2], 16) for i in (1, 3, 5)]
+    f['hex'] = '#%02x%02x%02x' % tuple(int(0.5 * a + 0.5 * b) for a, b in zip(d, l))
+    f['mid'] = '#%02x%02x%02x' % tuple(int(0.55 * a + 0.45 * b) for a, b in zip(d, l))
 NAME = {(0, -1): '左 left', (0, 1): '右 right', (1, -1): '底 bottom', (1, 1): '顶 top', (2, -1): '前(脸) front', (2, 1): '后 back'}
 # in-plane (u, v) axes per face axis; v is "up" for vertical faces
 UV = {0: (2, 1), 1: (0, 2), 2: (0, 1)}
@@ -49,8 +63,8 @@ def snap_palette(vox, filmap):
     cells = {}
     for x, y, z, hexc in vox:
         fid = filmap.get(hexc.lower()) or fil[int(((lab - np.array(_lab(hexc))) ** 2).sum(1).argmin())]['id']
-        cells[(x, y, z)] = fid
-    return cells, byid
+        cells[(x, y, z)] = KIT_TO_FABRIC[fid]
+    return cells, FABRICS
 
 
 def coarsen(cells, f):
@@ -279,6 +293,23 @@ def main(vox_path, out, filmap_path):
 
 
 # ------------------------------------------------------------------ pdf
+def gingham(ax, x, y, w, h, fab, Rect):
+    """draw a w×h mm patch of gingham at (x, y): light ground, two stripe directions, dark where they cross"""
+    c = fab['check']
+    ax.add_patch(Rect((x, y), w, h, fc=fab['light'], ec='none'))
+    nx, ny = int(w // c) + 1, int(h // c) + 1
+    for i in range(nx):
+        for j in range(ny):
+            odd_i, odd_j = i % 2 == 1, j % 2 == 1
+            if not (odd_i or odd_j):
+                continue
+            cx, cy = x + i * c, y + j * c
+            cw, ch = min(c, x + w - cx), min(c, y + h - cy)
+            if cw <= 0 or ch <= 0:
+                continue
+            ax.add_patch(Rect((cx, cy), cw, ch, fc=fab['dark'], ec='none', alpha=1.0 if odd_i and odd_j else 0.45))
+
+
 def write_pdf(cells, dims, pieces, byid, eye, out, other):
     import matplotlib
     matplotlib.use('Agg')
@@ -288,7 +319,7 @@ def write_pdf(cells, dims, pieces, byid, eye, out, other):
     from matplotlib.backends.backend_pdf import PdfPages
     from matplotlib.patches import Rectangle
     hexof = lambda fid: byid[fid]['hex']
-    ink = lambda fid: '#1d1c19' if _lab(hexof(fid))[0] > 55 else '#f6f5f0'
+    ink = lambda fid: '#1d1c19'
     W, H, D = dims
     nstrip = sum(p['kind'] == 'strip' for p in pieces)
     tally = defaultdict(lambda: [0, 0])
@@ -297,13 +328,12 @@ def write_pdf(cells, dims, pieces, byid, eye, out, other):
     with PdfPages(f'{out}/patchwork.pdf') as pdf:
         # ---- cover
         fig = plt.figure(figsize=(8.27, 11.69), facecolor='#f6f5f0')
-        fig.text(0.08, 0.935, '拼布 Moony · ' + ('印花版' if MODE == 'printed' else '拼色版'), fontsize=24, weight='bold')
-        fig.text(0.08, 0.91, 'Patchwork Moony — the cube model, big-pixel, sewn ' + ('(printed fabric)' if MODE == 'printed' else '(colour-blocked)'), fontsize=11, color='#55524a')
+        fig.text(0.08, 0.935, '拼布 Moony · 格子布版', fontsize=24, weight='bold')
+        fig.text(0.08, 0.91, 'Patchwork Moony — the cube model, big-pixel, in gingham', fontsize=11, color='#55524a')
         y = 0.87
         lines = [f'一个布格 = {CELL:.0f} mm(= 方块套件 {COARSE}×{COARSE}×{COARSE} 颗),缝份 {SEAM:.0f} mm;整只约 {W * CELL / 10:.0f} 宽 × {H * CELL / 10:.0f} 高 × {D * CELL / 10:.0f} 深 cm。',
-                 f'一共 {len(pieces)} 块:{nstrip} 条「围条」+ {len(pieces) - nstrip} 块「平片」。' +
-                 ('围条每条一种颜色。' if MODE == 'blocks' else '格纹直接印在布上,围条一整条不用拼色。') +
-                 (f'(改用印花布只需 {other} 块)' if MODE == 'blocks' else f'(一块一色地拼要 {other} 块)'),
+                 f'一共 {len(pieces)} 块:{nstrip} 条「围条」+ {len(pieces) - nstrip} 块「平片」,四种格子布,每块一种。',
+                 '格子布:伞盖苔绿、伞沿天蓝、身体丁香紫、底座玫瑰粉 — 都是 5 mm 小方格的棉布(gingham),买现成的就行。',
                  '围条 = 身体某一层所有竖着的面连成的一圈:布在凸角处直接折过去,不用剪开;一圈缝合处只在首尾相接的地方。',
                  '平片 = 台阶的上面 / 下面。每块的四边都写着和它相缝的编号(括号里是格数),按编号对上缝。',
                  '眼睛:标 ★ 的围条在脸上,开两个眼洞(各 26 × 20 mm)装 OLED 屏;前脸红框是眼睛区。',
@@ -314,8 +344,11 @@ def write_pdf(cells, dims, pieces, byid, eye, out, other):
         fig.text(0.08, y, '用布量(含 25% 缝份与余量)', fontsize=11, weight='bold'); y -= 0.03
         for fid, (n, a) in sorted(tally.items(), key=lambda kv: -kv[1][1]):
             cm2 = a * CELL * CELL / 100 * 1.25
-            fig.patches.append(Rectangle((0.08, y - 0.004), 0.03, 0.018, transform=fig.transFigure, fc=hexof(fid), ec='#bbb'))
-            fig.text(0.12, y, f"{byid[fid]['zh']} {byid[fid]['en']:11s} {n:3d} 块 {a:4d} 格 ≈ {cm2:.0f} cm²", fontsize=10, family='monospace'); y -= 0.028
+            fig.patches.append(Rectangle((0.08, y - 0.004), 0.03, 0.018, transform=fig.transFigure, fc=byid[fid]['light'], ec='#bbb'))
+            for q in range(3):
+                fig.patches.append(Rectangle((0.08 + q * 0.01, y - 0.004 + (q % 2) * 0.009), 0.005, 0.009, transform=fig.transFigure, fc=byid[fid]['dark'], ec='none'))
+            fig.text(0.12, y, f"{byid[fid]['zh']} {byid[fid]['en']:14s} {n:3d} 块 {a:4d} 格 ≈ {cm2:.0f} cm²  (格子 {byid[fid]['check']} mm,纱色 {byid[fid]['dark']})",
+                     fontsize=9.5, family='monospace'); y -= 0.028
         y -= 0.015
         fig.text(0.08, y, '缝法', fontsize=11, weight='bold'); y -= 0.028
         steps = ['1. 剪好所有布片,正面用水消笔写上编号;围条太长的分成了 a / b / c 段,先把同一条的几段接成一圈。',
@@ -348,7 +381,11 @@ def write_pdf(cells, dims, pieces, byid, eye, out, other):
             for (u, v), (fc, p) in nearest.items():
                 uu = -(u + 1) if flip else u
                 col = p['cols'][p['faces'].index(fc)] if p['kind'] == 'strip' else p['cells'][v - p['v0']][u - p['u0']]
-                ax.add_patch(Rectangle((uu, v), 1, 1, fc=hexof(col), ec='#1d1c19', lw=0.4))
+                ax.add_patch(Rectangle((uu, v), 1, 1, fc=byid[col]['light'], ec='#1d1c19', lw=0.4))
+                for qi in range(3):
+                    for qj in range(3):
+                        if qi % 2 == 1 or qj % 2 == 1:
+                            ax.add_patch(Rectangle((uu + qi / 3, v + qj / 3), 1 / 3, 1 / 3, fc=byid[col]['dark'], ec='none', alpha=1 if qi % 2 == 1 and qj % 2 == 1 else 0.45))
             # one label per piece at the centre of its visible cells
             lab = defaultdict(list)
             for (u, v), (fc, p) in nearest.items():
@@ -394,7 +431,9 @@ def write_pdf(cells, dims, pieces, byid, eye, out, other):
             ax.plot([MARGIN, MARGIN + 50], [A4[1] - 5, A4[1] - 5], color='#1d1c19', lw=1); ax.text(MARGIN + 52, A4[1] - 4.3, '50 mm 校准', fontsize=7, va='center')
             for it, x, y, w, h in pg:
                 p = it['p']; fid = p['col']
-                if MODE == 'printed':
+                gingham(ax, x, y, w, h, byid[fid], Rectangle)
+                ax.add_patch(Rectangle((x, y), w, h, fc='none', ec='#1d1c19', lw=0.9))
+                if False:
                     for j, row in enumerate(it['cols']):
                         for i, cid in enumerate(row):
                             cx0 = x + SEAM + i * CELL; cy0 = y + SEAM + (it['h'] - 1 - j) * CELL
@@ -402,8 +441,6 @@ def write_pdf(cells, dims, pieces, byid, eye, out, other):
                             by0 = cy0 - (SEAM if j == it['h'] - 1 else 0); by1 = cy0 + CELL + (SEAM if j == 0 else 0)
                             ax.add_patch(Rectangle((bx0, by0), bx1 - bx0, by1 - by0, fc=hexof(cid), ec='none'))
                     ax.add_patch(Rectangle((x, y), w, h, fc='none', ec='#1d1c19', lw=0.9))
-                else:
-                    ax.add_patch(Rectangle((x, y), w, h, fc=hexof(fid), ec='#1d1c19', lw=0.9))
                 ax.add_patch(Rectangle((x + SEAM, y + SEAM), w - 2 * SEAM, h - 2 * SEAM, fc='none', ec=ink(fid), lw=0.6, ls=(0, (3, 2))))
                 for i in range(1, it['w']):
                     ax.plot([x + SEAM + i * CELL] * 2, [y + SEAM, y + h - SEAM], color=ink(fid), lw=0.35, alpha=0.4)
@@ -411,7 +448,8 @@ def write_pdf(cells, dims, pieces, byid, eye, out, other):
                     ax.plot([x + SEAM, x + w - SEAM], [y + SEAM + j * CELL] * 2, color=ink(fid), lw=0.35, alpha=0.4)
                 title = f"#{p['id']}{it['tag']}{'★' if p.get('eye') else ''}"
                 sub = f"{byid[fid]['zh']} · {'围条 第' + str(p['row'] + 1) + '层' if p['kind'] == 'strip' else NAME[(1, p['sign'])].split()[0] + '平片'} · {it['w']}×{it['h']} 格"
-                ax.text(x + w / 2, y + h / 2 - (3 if min(w, h) > 30 else 0), title, ha='center', va='center', fontsize=12 if min(w, h) > 30 else 8, weight='bold', color=ink(fid))
+                ax.text(x + w / 2, y + h / 2 - (3 if min(w, h) > 30 else 0), title, ha='center', va='center', fontsize=12 if min(w, h) > 30 else 8, weight='bold', color=ink(fid),
+                        bbox=dict(boxstyle='round,pad=0.25', fc='white', ec='none', alpha=0.75))
                 if min(w, h) > 30:
                     ax.text(x + w / 2, y + h / 2 + 5, sub, ha='center', va='center', fontsize=6.5, color=ink(fid))
                 # neighbour labels: strips → top/bottom are neighbours per unit edge within this chunk; ends → chunk joins
@@ -445,10 +483,29 @@ def preview(cells, byid, out):
         import matplotlib.pyplot as plt
     except Exception as e:                                           # noqa: BLE001
         print('preview skipped:', e); return
-    groups = defaultdict(list)
-    for (x, y, z), fid in cells.items():
-        groups[fid].append(box(extents=[0.96, 0.96, 0.96], transform=TM([x + 0.5, z + 0.5, y + 0.5])))
-    meshes = [(trimesh.util.concatenate(ms), matplotlib.colors.to_rgb(byid[fid]['hex']), 1.0) for fid, ms in groups.items()]
+    # every exposed face as a 7×7 gingham of small quads (3 tones), so the preview shows the checks
+    faces = exposed(cells)
+    N = 7
+    tri = {}                                                       # (fabric, tone) → (verts, faces)
+    def add(key, quad):
+        v, f = tri.setdefault(key, ([], []))
+        b = len(v); v.extend(quad); f.append([b, b + 1, b + 2]); f.append([b, b + 2, b + 3])
+    for (axis, sign, x, y, z), fid in faces.items():
+        c = face_corners(axis, sign, x, y, z)
+        o = np.array(c[0], float); du = (np.array(c[1], float) - o) / N; dv = (np.array(c[3], float) - o) / N
+        for i in range(N):
+            for j in range(N):
+                tone = 'dark' if (i % 2 and j % 2) else 'mid' if (i % 2 or j % 2) else 'light'
+                q = [o + i * du + j * dv, o + (i + 1) * du + j * dv, o + (i + 1) * du + (j + 1) * dv, o + i * du + (j + 1) * dv]
+                q = [[p[0], p[2], p[1]] for p in q]               # renderer frame: (x, depth, up)
+                if sign < 0:
+                    q = q[::-1]
+                add((fid, tone), q)
+    meshes = []
+    for (fid, tone), (v, f) in tri.items():
+        m = trimesh.Trimesh(vertices=np.array(v), faces=np.array(f), process=False)
+        col = byid[fid][tone] if tone != 'mid' else byid[fid]['mid']
+        meshes.append((m, matplotlib.colors.to_rgb(col), 1.0))
     fig, ax = plt.subplots(1, 2, figsize=(12, 6), facecolor='#f6f5f0')
     ax[0].imshow(render(meshes, 205, 18)); ax[0].axis('off'); ax[0].set_title('从前面(脸)看', fontsize=11)
     ax[1].imshow(render(meshes, 35, 22)); ax[1].axis('off'); ax[1].set_title('从后面看', fontsize=11)

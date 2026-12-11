@@ -11,3 +11,13 @@ python3 hardware/plush/patchwork.py vox.json out 20 7 printed 1                #
 
 - 竖面按层连成「围条」(布在凸角折过去),台阶面是「平片」;每块四边标着相缝的编号。
 - 成品在 `hardware/print/plush/`。
+
+## 格子布 Moony(重新设计的外形)
+
+不按方块模型,按主板尺寸画的圆顶蘑菇:6 瓣伞盖 + 伞盖底圈 + 圆筒身体 + 加重底座 + 两只脚、两只手,四种 5 mm 小格子棉布。
+
+```
+python3 hardware/plush/moony_plush.py out      # pattern.pdf(封面 · 装配图 · 1:1 裁片)+ concept.png
+```
+
+尺寸都在脚本顶部的常量里(主板、内芯、身体直径、伞盖半径、眼距……),改完重跑即可。
