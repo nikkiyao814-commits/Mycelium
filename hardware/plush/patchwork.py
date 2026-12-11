@@ -28,13 +28,17 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from kit_cubes import load_filaments, _lab          # noqa: E402
 
-CELL = float(sys.argv[3]) if len(sys.argv) > 3 else 35.0
-SEAM = float(sys.argv[4]) if len(sys.argv) > 4 else 7.0
-MODE = sys.argv[5] if len(sys.argv) > 5 else 'blocks'
-COARSE = int(sys.argv[6]) if len(sys.argv) > 6 else 2
+CELL, SEAM, MODE, COARSE = 35.0, 7.0, 'blocks', 2
 A4 = (210.0, 297.0)
+PAGE = (297.0, 210.0)                                           # the 1:1 piece pages are landscape (longer strips per page)
 MARGIN = 10.0
-MAX_CHUNK = int((A4[0] - 2 * MARGIN - 2 * SEAM) // CELL)     # cells of a strip that fit on one page
+MAX_CHUNK = 5                                                   # cells of a strip that fit on one page
+
+
+def configure(cell=35.0, seam=7.0, mode='blocks', coarse=2):
+    global CELL, SEAM, MODE, COARSE, MAX_CHUNK
+    CELL, SEAM, MODE, COARSE = float(cell), float(seam), mode, int(coarse)
+    MAX_CHUNK = int((PAGE[0] - 2 * MARGIN - 2 * SEAM) // CELL)
 KIT_PALETTE = ['white', 'deep-green', 'serene', 'rouge-snow', 'lavender', 'purple']
 # ---- fabrics: the plush is cut from gingham (花格子布), not the kit's solid colours. Each kit colour
 # zone maps to one gingham; the zones keep the model's bands (cap / brim / body / base) but the look
@@ -150,7 +154,15 @@ def strips(faces):
                 if nxt is None:
                     break
                 loop.append(nxt); seen.add(nxt); cur = nxt
-            out.append({'kind': 'strip', 'row': y, 'faces': [fl[i][:5] for i in loop], 'cols': [fl[i][5] for i in loop]})
+            fcs = [fl[i] for i in loop]
+            fronts = [i for i, fc in enumerate(fcs) if fc[0] == 2 and fc[1] == -1]
+            if fronts:                                                # rotate: leftmost front face first, x ascending
+                i0 = min(fronts, key=lambda i: fcs[i][2]); fcs = fcs[i0:] + fcs[:i0]
+                if len(fcs) > 1 and fcs[1][0] == 2 and fcs[1][1] == -1 and fcs[1][2] < fcs[0][2]:
+                    fcs = fcs[:1] + fcs[1:][::-1]
+                elif len(fcs) > 1 and not (fcs[1][0] == 2 and fcs[1][1] == -1) and fcs[-1][0] == 2 and fcs[-1][1] == -1 and fcs[-1][2] > fcs[0][2]:
+                    fcs = fcs[:1] + fcs[1:][::-1]
+            out.append({'kind': 'strip', 'row': y, 'faces': [fc[:5] for fc in fcs], 'cols': [fc[5] for fc in fcs]})
     return out
 
 
@@ -257,7 +269,7 @@ def _flat_pts(p, i, j, along):
 
 
 # ------------------------------------------------------------------ main
-def main(vox_path, out, filmap_path):
+def main(vox_path, out, filmap_path, extra=None):
     d = json.load(open(vox_path))
     filmap = {k.lower(): v for k, v in json.load(open(filmap_path)).items()} if os.path.exists(filmap_path) else {}
     fine, byid = snap_palette(d['vox'], filmap)
@@ -268,8 +280,12 @@ def main(vox_path, out, filmap_path):
     pieces = build(by_colour)
     other = len(build(not by_colour))
     ep = d.get('eyePatch')
-    eye = None
-    if ep:                                                            # the 3×3 eye patch, in plush cells
+    eye = d.get('eye')                                                # already in plush cells
+    if eye:
+        for p in pieces:
+            p['eye'] = p['kind'] == 'strip' and eye['y0'] <= p['row'] <= eye['y1'] and \
+                any(a == 2 and s == -1 and eye['x0'] <= x <= eye['x1'] for (a, s, x, _, _) in p['faces'])
+    elif ep:                                                            # the 3×3 eye patch, in plush cells
         eye = {'x0': ep['x0'] // COARSE, 'x1': (ep['x0'] + 2) // COARSE, 'y0': ep['y0'] // COARSE, 'y1': (ep['y0'] + 2) // COARSE, 'z': ep['z'] // COARSE}
         for p in pieces:
             p['eye'] = p['kind'] == 'strip' and eye['y0'] <= p['row'] <= eye['y1'] and \
@@ -280,8 +296,8 @@ def main(vox_path, out, filmap_path):
                'palette': {f: {'zh': byid[f]['zh'], 'en': byid[f]['en'], 'hex': byid[f]['hex']} for f in sorted({p['col'] for p in pieces})},
                'cells': [[*k, c] for k, c in cells.items()], 'pieces': pieces},
               open(f'{out}/patchwork.json', 'w'), ensure_ascii=False, indent=0, default=list)
-    write_pdf(cells, dims, pieces, byid, eye, out, other)
-    preview(cells, byid, out)
+    write_pdf(cells, dims, pieces, byid, eye, out, other, d.get('design') or {}, d.get('cutouts') or [], d.get('pads') or [], extra)
+    preview(cells, byid, out, (d.get('design') or {}).get('views'), d.get('cutouts') or [], eye)
     tally = defaultdict(lambda: [0, 0])
     for p in pieces:
         tally[p['col']][0] += 1; tally[p['col']][1] += p['n']
@@ -290,6 +306,7 @@ def main(vox_path, out, filmap_path):
           f"at {CELL:.0f} mm/cell · body {dims[0] * CELL / 10:.0f}×{dims[1] * CELL / 10:.0f}×{dims[2] * CELL / 10:.0f} cm · other mode {other}")
     for fid, (n, a) in sorted(tally.items(), key=lambda kv: -kv[1][1]):
         print(f"  {byid[fid]['zh']:5s} {n:3d} pieces  {a:4d} cells  ≈ {a * CELL * CELL / 100:.0f} cm²")
+    return cells, pieces
 
 
 # ------------------------------------------------------------------ pdf
@@ -310,11 +327,12 @@ def gingham(ax, x, y, w, h, fab, Rect):
             ax.add_patch(Rect((cx, cy), cw, ch, fc=fab['dark'], ec='none', alpha=1.0 if odd_i and odd_j else 0.45))
 
 
-def write_pdf(cells, dims, pieces, byid, eye, out, other):
+def write_pdf(cells, dims, pieces, byid, eye, out, other, design, cutouts, pads, extra):
     import matplotlib
     matplotlib.use('Agg')
     matplotlib.rcParams['font.family'] = 'sans-serif'
     matplotlib.rcParams['font.sans-serif'] = ['Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans']
+    matplotlib.rcParams['font.monospace'] = ['Noto Sans Mono CJK SC', 'WenQuanYi Zen Hei Mono', 'WenQuanYi Zen Hei', 'DejaVu Sans Mono']
     import matplotlib.pyplot as plt
     from matplotlib.backends.backend_pdf import PdfPages
     from matplotlib.patches import Rectangle
@@ -328,16 +346,18 @@ def write_pdf(cells, dims, pieces, byid, eye, out, other):
     with PdfPages(f'{out}/patchwork.pdf') as pdf:
         # ---- cover
         fig = plt.figure(figsize=(8.27, 11.69), facecolor='#f6f5f0')
-        fig.text(0.08, 0.935, '拼布 Moony · 格子布版', fontsize=24, weight='bold')
-        fig.text(0.08, 0.91, 'Patchwork Moony — the cube model, big-pixel, in gingham', fontsize=11, color='#55524a')
+        fig.text(0.08, 0.935, design.get('title', '拼布 Moony · 格子布版'), fontsize=24, weight='bold')
+        fig.text(0.08, 0.91, design.get('subtitle', 'Patchwork Moony — the cube model, big-pixel, in gingham'), fontsize=11, color='#55524a')
         y = 0.87
-        lines = [f'一个布格 = {CELL:.0f} mm(= 方块套件 {COARSE}×{COARSE}×{COARSE} 颗),缝份 {SEAM:.0f} mm;整只约 {W * CELL / 10:.0f} 宽 × {H * CELL / 10:.0f} 高 × {D * CELL / 10:.0f} 深 cm。',
+        lines = [f'一个布格 = {CELL:.0f} mm' + (f'(= 方块套件 {COARSE}×{COARSE}×{COARSE} 颗)' if COARSE > 1 else '') + f',缝份 {SEAM:.0f} mm;整只约 {W * CELL / 10:.0f} 宽 × {H * CELL / 10:.0f} 高 × {D * CELL / 10:.0f} 深 cm。',
                  f'一共 {len(pieces)} 块:{nstrip} 条「围条」+ {len(pieces) - nstrip} 块「平片」,四种格子布,每块一种。',
                  '格子布:伞盖苔绿、伞沿天蓝、身体丁香紫、底座玫瑰粉 — 都是 5 mm 小方格的棉布(gingham),买现成的就行。',
                  '围条 = 身体某一层所有竖着的面连成的一圈:布在凸角处直接折过去,不用剪开;一圈缝合处只在首尾相接的地方。',
                  '平片 = 台阶的上面 / 下面。每块的四边都写着和它相缝的编号(括号里是格数),按编号对上缝。',
                  '眼睛:标 ★ 的围条在脸上,开两个眼洞(各 26 × 20 mm)装 OLED 屏;前脸红框是眼睛区。',
                  '主板:身体里放一个 3D 打印内芯(70 × 80 × 40 mm,另出模型),底部拉链,内芯可整个取出洗布套。']
+        if design.get('notes'):
+            lines = lines[:2] + design['notes']
         for ln in lines:
             fig.text(0.08, y, ln, fontsize=9.3, color='#33312b'); y -= 0.024
         y -= 0.015
@@ -358,14 +378,16 @@ def write_pdf(cells, dims, pieces, byid, eye, out, other):
                  '5. 眼洞:OLED 屏贴在内芯支架上,眼洞内缘锁边,外面盖薄透明片。']
         for ln in steps:
             fig.text(0.08, y, ln, fontsize=9.3, color='#33312b'); y -= 0.024
-        fig.text(0.08, 0.06, '12 个触摸点的铜箔位置沿用现在的:头顶 · 伞盖左右 · 脸颊左右 · 额头 · 侧身左右 · 后背 · 底 · 鼻尖 · 后脑勺。', fontsize=9, color='#55524a')
+        fig.text(0.08, 0.06, design.get('pads_note', '12 个触摸点的铜箔位置沿用现在的:头顶 · 伞盖左右 · 脸颊左右 · 额头 · 侧身左右 · 后背 · 底 · 鼻尖 · 后脑勺。'), fontsize=9, color='#55524a')
         pdf.savefig(fig, facecolor='#f6f5f0'); plt.close(fig)
-
-        # ---- six views with piece ids
         face_piece = {}
         for p in pieces:
             for fc in p['faces']:
-                face_piece[fc] = p
+                face_piece[tuple(fc)] = p
+        if extra:
+            extra(pdf, plt, Rectangle, dict(cells=cells, dims=dims, pieces=pieces, byid=byid, face_piece=face_piece, cell=CELL, gingham=gingham))
+
+        # ---- six views with piece ids
         fig, axes = plt.subplots(2, 3, figsize=(11.69, 8.27), facecolor='#f6f5f0')
         for ax, (axis, sign) in zip(axes.flat, [(2, -1), (0, 1), (2, 1), (0, -1), (1, 1), (1, -1)]):
             ax.set_facecolor('#f6f5f0'); ax.set_aspect('equal'); ax.axis('off')
@@ -416,19 +438,19 @@ def write_pdf(cells, dims, pieces, byid, eye, out, other):
         pages, page, x, y, rowh = [], [], MARGIN, MARGIN + 9, 0
         for it in items:
             w, h = it['w'] * CELL + 2 * SEAM, it['h'] * CELL + 2 * SEAM
-            if x + w > A4[0] - MARGIN:
+            if x + w > PAGE[0] - MARGIN:
                 x = MARGIN; y += rowh + 5; rowh = 0
-            if y + h > A4[1] - MARGIN - 8:
+            if y + h > PAGE[1] - MARGIN - 8:
                 pages.append(page); page = []; x = MARGIN; y = MARGIN + 9; rowh = 0
             page.append((it, x, y, w, h)); x += w + 5; rowh = max(rowh, h)
         if page:
             pages.append(page)
         for pi, pg in enumerate(pages):
-            fig = plt.figure(figsize=(8.27, 11.69), facecolor='#ffffff')
-            ax = fig.add_axes([0, 0, 1, 1]); ax.set_xlim(0, A4[0]); ax.set_ylim(A4[1], 0); ax.axis('off')
-            ax.text(MARGIN, MARGIN + 2, f'拼布 Moony · 裁片 {pi + 1}/{len(pages)} · 1:1 打印 A4,不要缩放 · 一格 {CELL:.0f} mm · 缝份 {SEAM:.0f} mm · 实线剪 · 虚线缝 · 边上的数字 = 相缝的布片(括号 = 格数)',
+            fig = plt.figure(figsize=(PAGE[0] / 25.4, PAGE[1] / 25.4), facecolor='#ffffff')
+            ax = fig.add_axes([0, 0, 1, 1]); ax.set_xlim(0, PAGE[0]); ax.set_ylim(PAGE[1], 0); ax.axis('off')
+            ax.text(MARGIN, MARGIN + 2, f'{design.get("short", "拼布 Moony")} · 裁片 {pi + 1}/{len(pages)} · 1:1 打印 A4 横向,不要缩放 · 一格 {CELL:.0f} mm · 缝份 {SEAM:.0f} mm · 实线剪 · 虚线缝 · 边上的数字 = 相缝的布片(括号 = 格数)',
                     fontsize=7, color='#55524a', va='top')
-            ax.plot([MARGIN, MARGIN + 50], [A4[1] - 5, A4[1] - 5], color='#1d1c19', lw=1); ax.text(MARGIN + 52, A4[1] - 4.3, '50 mm 校准', fontsize=7, va='center')
+            ax.plot([MARGIN, MARGIN + 50], [PAGE[1] - 5, PAGE[1] - 5], color='#1d1c19', lw=1); ax.text(MARGIN + 52, PAGE[1] - 4.3, '50 mm 校准', fontsize=7, va='center')
             for it, x, y, w, h in pg:
                 p = it['p']; fid = p['col']
                 gingham(ax, x, y, w, h, byid[fid], Rectangle)
@@ -465,6 +487,38 @@ def write_pdf(cells, dims, pieces, byid, eye, out, other):
                     right = f"接 #{p['id']}{chr(98 + it['ci'])}" if it['ci'] < it['nchunks'] - 1 else runs_text('right').replace(str(p['id']), f"自己(#{p['id']}{'' if it['nchunks'] == 1 else 'a'})")
                 else:
                     top, bot, left, right = runs_text('top'), runs_text('bottom'), runs_text('left'), runs_text('right')
+                # cut-outs (eye windows, nose button) live on the front faces of a strip; the strip starts at its
+                # leftmost front face, so a cut-out's position along the strip is its x on the face elevation
+                if p['kind'] == 'strip':
+                    fronts = [(i, fc) for i, fc in enumerate(p['faces']) if fc[0] == 2 and fc[1] == -1]
+                    for co in cutouts:
+                        if int(co['y'] // CELL) != p['row'] or not fronts:
+                            continue
+                        i0, f0 = fronts[0]
+                        u = i0 * CELL + (co['x'] - f0[2] * CELL)
+                        if not (it['a'] * CELL <= u < it['b'] * CELL):
+                            continue
+                        cx = x + SEAM + u - it['a'] * CELL; cy = y + SEAM + ((p['row'] + 1) * CELL - co['y'])
+                        if co['shape'] == 'circle':
+                            ax.add_patch(plt.Circle((cx, cy), co['w'] / 2, fc='white', ec='#c0342e', lw=0.9))
+                        else:
+                            ax.add_patch(Rectangle((cx - co['w'] / 2, cy - co['h'] / 2), co['w'], co['h'], fc='white', ec='#c0342e', lw=0.9))
+                        ax.text(cx, cy, co['label'], ha='center', va='center', fontsize=5, color='#c0342e')
+                for pad in pads:
+                    fc = tuple(pad['face'])
+                    if fc not in [tuple(f) for f in p['faces']]:
+                        continue
+                    if p['kind'] == 'strip':
+                        i = [tuple(f) for f in p['faces']].index(fc)
+                        if not (it['a'] <= i < it['b']):
+                            continue
+                        cx = x + SEAM + (i - it['a'] + 0.5) * CELL; cy = y + SEAM + 0.5 * CELL
+                    else:
+                        i, j = fc[2] - p['u0'], fc[4] - p['v0']
+                        cx = x + SEAM + (i + 0.5) * CELL; cy = y + SEAM + (it['h'] - 1 - j + 0.5) * CELL
+                    cy += pad.get('dy', 0)
+                    ax.add_patch(Rectangle((cx - 7, cy - 4), 14, 8, fc='#f4c542', ec='#1d1c19', lw=0.5, alpha=0.9))
+                    ax.text(cx, cy, pad['id'], ha='center', va='center', fontsize=5.5, weight='bold', color='#1d1c19')
                 ax.text(x + w / 2, y + 1.1, top, ha='center', va='top', fontsize=5.6, color=ink(fid))
                 ax.text(x + w / 2, y + h - 1.1, bot, ha='center', va='bottom', fontsize=5.6, color=ink(fid))
                 ax.text(x + 1.1, y + h / 2, left, ha='left', va='center', fontsize=5.6, color=ink(fid), rotation=90)
@@ -472,7 +526,7 @@ def write_pdf(cells, dims, pieces, byid, eye, out, other):
             pdf.savefig(fig); plt.close(fig)
 
 
-def preview(cells, byid, out):
+def preview(cells, byid, out, views=None, cutouts=(), eye=None):
     try:
         import trimesh
         from trimesh.creation import box
@@ -487,7 +541,9 @@ def preview(cells, byid, out):
     faces = exposed(cells)
     N = 7
     tri = {}                                                       # (fabric, tone) → (verts, faces)
-    def add(key, quad):
+    def add(key, quad, outward=None):
+        if outward is not None and np.dot(np.cross(np.array(quad[1]) - np.array(quad[0]), np.array(quad[2]) - np.array(quad[0])), outward) < 0:
+            quad = quad[::-1]
         v, f = tri.setdefault(key, ([], []))
         b = len(v); v.extend(quad); f.append([b, b + 1, b + 2]); f.append([b, b + 2, b + 3])
     for (axis, sign, x, y, z), fid in faces.items():
@@ -497,20 +553,40 @@ def preview(cells, byid, out):
             for j in range(N):
                 tone = 'dark' if (i % 2 and j % 2) else 'mid' if (i % 2 or j % 2) else 'light'
                 q = [o + i * du + j * dv, o + (i + 1) * du + j * dv, o + (i + 1) * du + (j + 1) * dv, o + i * du + (j + 1) * dv]
-                q = [[p[0], p[2], p[1]] for p in q]               # renderer frame: (x, depth, up)
-                if sign < 0:
-                    q = q[::-1]
+                q = [np.array([p[0], p[2], p[1]]) for p in q]     # renderer frame: (x, depth, up)
+                nrm = np.zeros(3); nrm[(0, 2, 1)[axis]] = sign     # the face's outward normal, renderer frame
+                if np.dot(np.cross(q[1] - q[0], q[2] - q[0]), nrm) < 0:
+                    q = q[::-1]                                   # the renderer culls by normal
                 add((fid, tone), q)
+    # eye windows / nose button on the face plane, so the preview shows where the face is
+    face_z = eye['z'] if eye else 0
+    for co in cutouts:
+        cx, cy, w, h = co['x'] / CELL, co['y'] / CELL, co['w'] / CELL, co['h'] / CELL
+        zf = face_z - 0.03
+        if co['shape'] == 'circle':
+            pts = [(cx + w / 2 * np.cos(t), cy + h / 2 * np.sin(t)) for t in np.linspace(0, 2 * np.pi, 13)[:-1]]
+            for i in range(len(pts)):
+                a, b = pts[i], pts[(i + 1) % len(pts)]
+                add(('_nose', 'x'), [np.array([cx, zf, cy]), np.array([b[0], zf, b[1]]), np.array([a[0], zf, a[1]]), np.array([cx, zf, cy])], (0, -1, 0))
+        else:
+            add(('_eye', 'x'), [np.array([cx - w / 2, zf, cy - h / 2]), np.array([cx - w / 2, zf, cy + h / 2]), np.array([cx + w / 2, zf, cy + h / 2]), np.array([cx + w / 2, zf, cy - h / 2])], (0, -1, 0))
+            pw, ph = w * 0.28, h * 0.42                                   # a lit pixel-pupil
+            add(('_pupil', 'x'), [np.array([cx - pw / 2, zf - 0.01, cy - ph / 2]), np.array([cx - pw / 2, zf - 0.01, cy + ph / 2]), np.array([cx + pw / 2, zf - 0.01, cy + ph / 2]), np.array([cx + pw / 2, zf - 0.01, cy - ph / 2])], (0, -1, 0))
     meshes = []
     for (fid, tone), (v, f) in tri.items():
+        if fid.startswith('_'):
+            m = trimesh.Trimesh(vertices=np.array(v), faces=np.array(f), process=False)
+            meshes.append((m, matplotlib.colors.to_rgb({'_eye': '#171a26', '_pupil': '#7fe3ff', '_nose': '#55524a'}[fid]), 1.0)); continue
         m = trimesh.Trimesh(vertices=np.array(v), faces=np.array(f), process=False)
         col = byid[fid][tone] if tone != 'mid' else byid[fid]['mid']
         meshes.append((m, matplotlib.colors.to_rgb(col), 1.0))
-    fig, ax = plt.subplots(1, 2, figsize=(12, 6), facecolor='#f6f5f0')
-    ax[0].imshow(render(meshes, 205, 18)); ax[0].axis('off'); ax[0].set_title('从前面(脸)看', fontsize=11)
-    ax[1].imshow(render(meshes, 35, 22)); ax[1].axis('off'); ax[1].set_title('从后面看', fontsize=11)
+    views = views or [('从前面(脸)看', 205, 18), ('从后面看', 35, 22)]
+    fig, ax = plt.subplots(1, len(views), figsize=(6 * len(views), 6), facecolor='#f6f5f0')
+    for a, (name, az, el) in zip(np.atleast_1d(ax), views):
+        a.imshow(render(meshes, az, el)); a.axis('off'); a.set_title(name, fontsize=11)
     fig.savefig(f'{out}/preview.png', dpi=110, facecolor='#f6f5f0', bbox_inches='tight'); plt.close(fig)
 
 
 if __name__ == '__main__':
+    configure(*(sys.argv[3:7] + ['35', '7', 'blocks', '2'][len(sys.argv) - 3:]))
     main(sys.argv[1], sys.argv[2], os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'design', 'moony_v2.filmap.json'))
